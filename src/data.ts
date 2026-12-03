@@ -1,215 +1,179 @@
-export type Lang = "en" | "es";
+import type { Phys } from "./cloth";
 
-export type Category = "dresses" | "shirts" | "knits" | "trousers" | "accessories";
+export type Lang = "es" | "en";
+type T = Record<Lang, string>;
 
-export type ColorOption = {
+export type Weave = "crepe" | "plain" | "doubleface" | "knit" | "organza" | "satin";
+export type Silhouette = "dress" | "shirt" | "coat" | "sweater" | "blouse" | "skirt";
+
+export type Fabric = {
   id: string;
-  hex: string;
-  label: Record<Lang, string>;
+  name: T;
+  composition: T;
+  origin: T;
+  care: T;
+  gsm: number; // grams per square metre
+  drape: number; // 0 structured … 1 fluid
+  sheer: boolean;
+  knit?: boolean;
+  weave: Weave;
 };
 
-export type Product = {
+export type Garment = {
   id: string;
-  name: Record<Lang, string>;
-  description: Record<Lang, string>;
-  fabric: Record<Lang, string>;
-  category: Category;
+  name: T;
+  note: T;
   price: number;
-  image: string;
-  colors: ColorOption[];
-  sizes: string[];
-  isNew: boolean;
+  color: string;
+  fabric: Fabric;
+  silhouette: Silhouette;
 };
 
-const crop = (id: string, extra = "") =>
-  `https://images.unsplash.com/${id}?auto=format&fit=crop&w=1400&q=80${extra}`;
+export const FABRICS: Record<string, Fabric> = {
+  silk: {
+    id: "silk",
+    name: { es: "Crepé de seda", en: "Silk crepe de chine" },
+    composition: { es: "100 % seda", en: "100% silk" },
+    origin: { es: "Tejido en Como, Italia", en: "Woven in Como, Italy" },
+    care: { es: "Lavado a mano en frío", en: "Cold hand wash" },
+    gsm: 85,
+    drape: 0.92,
+    sheer: false,
+    weave: "crepe",
+  },
+  linen: {
+    id: "linen",
+    name: { es: "Lino lavado", en: "Washed linen" },
+    composition: { es: "100 % lino", en: "100% linen" },
+    origin: { es: "Tejido en Flandes, Bélgica", en: "Woven in Flanders, Belgium" },
+    care: { es: "Lavadora a 30 °C", en: "Machine wash 30 °C" },
+    gsm: 165,
+    drape: 0.42,
+    sheer: false,
+    weave: "plain",
+  },
+  wool: {
+    id: "wool",
+    name: { es: "Lana doble faz", en: "Double-face wool" },
+    composition: { es: "90 % lana, 10 % cachemira", en: "90% wool, 10% cashmere" },
+    origin: { es: "Tejido en Biella, Italia", en: "Woven in Biella, Italy" },
+    care: { es: "Limpieza en seco", en: "Dry clean" },
+    gsm: 540,
+    drape: 0.16,
+    sheer: false,
+    weave: "doubleface",
+  },
+  merino: {
+    id: "merino",
+    name: { es: "Punto de merino", en: "Merino knit" },
+    composition: { es: "100 % lana merino extrafina", en: "100% extra-fine merino" },
+    origin: { es: "Tricotado en Oporto, Portugal", en: "Knitted in Porto, Portugal" },
+    care: { es: "Lavado a mano, secar en plano", en: "Hand wash, dry flat" },
+    gsm: 280,
+    drape: 0.5,
+    sheer: false,
+    knit: true,
+    weave: "knit",
+  },
+  organza: {
+    id: "organza",
+    name: { es: "Organza de seda", en: "Silk organza" },
+    composition: { es: "100 % seda", en: "100% silk" },
+    origin: { es: "Tejido en Lyon, Francia", en: "Woven in Lyon, France" },
+    care: { es: "Limpieza en seco", en: "Dry clean" },
+    gsm: 38,
+    drape: 0.58,
+    sheer: true,
+    weave: "organza",
+  },
+  satin: {
+    id: "satin",
+    name: { es: "Satén de viscosa", en: "Viscose satin" },
+    composition: { es: "100 % viscosa de origen certificado", en: "100% certified viscose" },
+    origin: { es: "Tejido en Guimarães, Portugal", en: "Woven in Guimarães, Portugal" },
+    care: { es: "Lavado a mano en frío", en: "Cold hand wash" },
+    gsm: 120,
+    drape: 0.86,
+    sheer: false,
+    weave: "satin",
+  },
+};
 
-const ivory: ColorOption = { id: "ivory", hex: "#F7F4EF", label: { en: "Ivory", es: "Marfil" } };
-const ink: ColorOption = { id: "ink", hex: "#161616", label: { en: "Ink", es: "Tinta" } };
-const sage: ColorOption = { id: "sage", hex: "#6E7A63", label: { en: "Sage", es: "Salvia" } };
-const stone: ColorOption = { id: "stone", hex: "#E8E4DC", label: { en: "Stone", es: "Piedra" } };
-const sand: ColorOption = { id: "sand", hex: "#C4A574", label: { en: "Sand", es: "Arena" } };
-const wine: ColorOption = { id: "wine", hex: "#7A3B3B", label: { en: "Wine", es: "Vino" } };
-const clay: ColorOption = { id: "clay", hex: "#C45C26", label: { en: "Clay", es: "Arcilla" } };
-
-const clothingSizes = ["XS", "S", "M", "L", "XL"];
-const sandalSizes = ["36", "37", "38", "39", "40", "41"];
-
-export const products: Product[] = [
+export const GARMENTS: Garment[] = [
   {
-    id: "wrap-dress",
-    name: { en: "The Wrap Dress", es: "El vestido wrap" },
-    description: {
-      en: "A fluid wrap in washed silk. Ties at the waist, falls to the mid-calf. Made to be worn with nothing but a sandal.",
-      es: "Un wrap fluido en seda lavada. Se ata a la cintura y cae a media pantorrilla. Pensado para llevarlo solo con una sandalia.",
-    },
-    fabric: { en: "Washed silk · Dry clean", es: "Seda lavada · Limpieza en seco" },
-    category: "dresses",
-    price: 268,
-    image: crop("photo-1515886657613-9f3515b0c78f", "&crop=entropy"),
-    colors: [sand, ink, sage],
-    sizes: clothingSizes,
-    isNew: true,
+    id: "wrap",
+    name: { es: "Vestido cruzado", en: "Wrap dress" },
+    note: { es: "Cae pegado al cuerpo y se mueve un paso después que tú.", en: "Falls close to the body and moves a step after you." },
+    price: 290,
+    color: "#9a4a30",
+    fabric: FABRICS.silk,
+    silhouette: "dress",
   },
   {
-    id: "linen-shirt",
-    name: { en: "The Linen Shirt", es: "La camisa de lino" },
-    description: {
-      en: "Oversized, garment-washed linen. A shirt that looks considered with trousers and undone with denim.",
-      es: "Lino oversized lavado. Una camisa que se ve precisa con pantalón y suelta con denim.",
-    },
-    fabric: { en: "100% linen · Cool wash", es: "100% lino · Lavado en frío" },
-    category: "shirts",
-    price: 148,
-    image: crop("photo-1483985988355-763728e1935b", "&crop=faces"),
-    colors: [ivory, sage, ink],
-    sizes: clothingSizes,
-    isNew: true,
+    id: "shirt",
+    name: { es: "Camisa de lino", en: "Linen shirt" },
+    note: { es: "Se arruga con intención y mantiene el aire entre tela y piel.", en: "Creases on purpose and keeps air between cloth and skin." },
+    price: 140,
+    color: "#a9b8c6",
+    fabric: FABRICS.linen,
+    silhouette: "shirt",
   },
   {
-    id: "silk-midi",
-    name: { en: "The Silk Midi", es: "El midi de seda" },
-    description: {
-      en: "Bias-cut midi with a quiet print. No hardware, no fuss — just drape.",
-      es: "Midi al bies con un print discreto. Sin herrajes, sin ruido: solo caída.",
-    },
-    fabric: { en: "Silk twill · Dry clean", es: "Sarga de seda · Limpieza en seco" },
-    category: "dresses",
-    price: 312,
-    image: crop("photo-1496747611176-843222e1e57c"),
-    colors: [sage, wine, ivory],
-    sizes: clothingSizes,
-    isNew: true,
+    id: "coat",
+    name: { es: "Abrigo largo", en: "Long coat" },
+    note: { es: "Cae recto, pesa lo justo y no se inmuta con el viento.", en: "Falls straight, weighs just enough and ignores the wind." },
+    price: 590,
+    color: "#a0774d",
+    fabric: FABRICS.wool,
+    silhouette: "coat",
   },
   {
-    id: "column-knit",
-    name: { en: "The Column Knit", es: "El punto columna" },
-    description: {
-      en: "A long merino column. Slim through the body, enough ease at the sleeve. Evening or office, depending on the shoe.",
-      es: "Una columna de merino. Ajustada al cuerpo, holgada en la manga. Noche u oficina, según el zapato.",
-    },
-    fabric: { en: "Merino wool · Hand wash", es: "Lana merino · Lavado a mano" },
-    category: "knits",
-    price: 228,
-    image: crop("photo-1539109136881-3be0616acf24"),
-    colors: [ink, sage, ivory],
-    sizes: clothingSizes,
-    isNew: false,
+    id: "sweater",
+    name: { es: "Jersey de merino", en: "Merino sweater" },
+    note: { es: "Cede y vuelve: el punto se estira con el gesto.", en: "Gives and returns: the knit stretches with every gesture." },
+    price: 180,
+    color: "#6d7a62",
+    fabric: FABRICS.merino,
+    silhouette: "sweater",
   },
   {
-    id: "tailored-shirt",
-    name: { en: "The Tailored Shirt", es: "La camisa sastre" },
-    description: {
-      en: "Crisp cotton with a slightly elongated hem. Meant to sit out of the waistband.",
-      es: "Algodón nítido con bajo un poco más largo. Pensada para llevarse por fuera.",
-    },
-    fabric: { en: "Egyptian cotton · Cool wash", es: "Algodón egipcio · Lavado en frío" },
-    category: "shirts",
-    price: 168,
-    image: crop("photo-1529139574466-a303027c1d8b"),
-    colors: [ivory, ink, stone],
-    sizes: clothingSizes,
-    isNew: true,
-  },
-  {
-    id: "bias-dress",
-    name: { en: "The Bias Dress", es: "El vestido al bies" },
-    description: {
-      en: "A single seam, a single color. The kind of dress that photographs well and lives better.",
-      es: "Una costura, un color. El tipo de vestido que se fotografía bien y se lleva mejor.",
-    },
-    fabric: { en: "Viscose crepe · Cool wash", es: "Crepé de viscosa · Lavado en frío" },
-    category: "dresses",
-    price: 248,
-    image: crop("photo-1485968579580-b6d095142e6e"),
-    colors: [clay, ink, wine],
-    sizes: clothingSizes,
-    isNew: false,
-  },
-  {
-    id: "tailored-trouser",
-    name: { en: "The Tailored Trouser", es: "El pantalón sastre" },
-    description: {
-      en: "Full-length wool blend with a soft crease. High rise, easy through the hip.",
-      es: "Lana mezcla a largo completo, con raya suave. Tiro alto, holgado en la cadera.",
-    },
-    fabric: { en: "Wool blend · Dry clean", es: "Mezcla de lana · Limpieza en seco" },
-    category: "trousers",
-    price: 198,
-    image: crop("photo-1594633312681-425c7b97ccd1"),
-    colors: [sage, ink, stone],
-    sizes: clothingSizes,
-    isNew: true,
-  },
-  {
-    id: "leather-sandal",
-    name: { en: "The Leather Sandal", es: "La sandalia de piel" },
-    description: {
-      en: "A flat with a single strap. Vegetable-tanned leather that will take on the shape of the foot.",
-      es: "Plana de una sola tira. Piel curtida vegetal que se adapta al pie.",
-    },
-    fabric: { en: "Vegetable-tanned leather", es: "Piel curtida vegetal" },
-    category: "accessories",
-    price: 178,
-    image: crop("photo-1543163521-1bf539c55dd2"),
-    colors: [sand, ink, stone],
-    sizes: sandalSizes,
-    isNew: false,
-  },
-  {
-    id: "structured-tote",
-    name: { en: "The Structured Tote", es: "El tote estructurado" },
-    description: {
-      en: "Grain leather, unlined, with a hidden magnet. Holds a laptop and a lookbook.",
-      es: "Piel grain, sin forro, con imán oculto. Cabe un portátil y un lookbook.",
-    },
-    fabric: { en: "Grain leather · Wipe clean", es: "Piel grain · Limpieza en seco" },
-    category: "accessories",
-    price: 320,
-    image: crop("photo-1590874103328-eac38a683ce7"),
-    colors: [sand, ink, ivory],
-    sizes: [],
-    isNew: true,
-  },
-  {
-    id: "ivory-knit",
-    name: { en: "The Ivory Knit", es: "El punto marfil" },
-    description: {
-      en: "A fine-gauge crew. Light enough for a Spanish spring, substantial enough for an office.",
-      es: "Un crew de punto fino. Ligero para una primavera española, suficiente para la oficina.",
-    },
-    fabric: { en: "Cashmere blend · Hand wash", es: "Mezcla de cachemira · Lavado a mano" },
-    category: "knits",
+    id: "blouse",
+    name: { es: "Blusa de organza", en: "Organza blouse" },
+    note: { es: "Casi no pesa: la luz y el aire la atraviesan.", en: "Almost weightless: light and air pass straight through." },
     price: 210,
-    image: crop("photo-1469334031218-e382a71b716b"),
-    colors: [ivory, sage, ink],
-    sizes: clothingSizes,
-    isNew: false,
+    color: "#dcb3a6",
+    fabric: FABRICS.organza,
+    silhouette: "blouse",
+  },
+  {
+    id: "skirt",
+    name: { es: "Falda al bies", en: "Bias-cut skirt" },
+    note: { es: "Cortada en diagonal para que el satén caiga como agua.", en: "Cut on the diagonal so the satin falls like water." },
+    price: 160,
+    color: "#1f2840",
+    fabric: FABRICS.satin,
+    silhouette: "skirt",
   },
 ];
 
-export const allColors: ColorOption[] = [ivory, ink, sage, stone, sand, wine, clay];
-
-export const categories: Category[] = [
-  "dresses",
-  "shirts",
-  "knits",
-  "trousers",
-  "accessories",
-];
-
-export function getProduct(id: string) {
-  return products.find((p) => p.id === id);
+/** Physical behaviour derived from the fabric's real properties. */
+export function physicsOf(f: Fabric): Phys {
+  return {
+    wind: Math.pow(100 / f.gsm, 0.7),
+    damping: 0.012 + 0.03 * Math.min(1, f.gsm / 540),
+    bend: 1 - f.drape,
+    stretch: f.knit ? 0.72 : 1,
+    iterations: 14,
+  };
 }
 
-export function formatPrice(n: number, lang: Lang) {
-  return new Intl.NumberFormat(lang === "es" ? "es-ES" : "en-GB", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 0,
-  }).format(n);
-}
+/** 0–1 scores used for the meters and filters. */
+export const scores = (f: Fabric) => ({
+  weight: Math.min(1, f.gsm / 540),
+  drape: f.drape,
+  air: Math.min(1, Math.pow(100 / f.gsm, 0.7) / 2),
+});
 
-export const accessoriesImage = crop("photo-1543163521-1bf539c55dd2", "&crop=entropy");
-export const heroImage = crop("photo-1539109136881-3be0616acf24");
-export const lookImage = crop("photo-1515886657613-9f3515b0c78f");
+export type WeightClass = "light" | "mid" | "heavy";
+export const weightClass = (gsm: number): WeightClass =>
+  gsm < 120 ? "light" : gsm <= 300 ? "mid" : "heavy";
