@@ -1,24 +1,30 @@
 import * as THREE from "three";
 import { Cloth, type Env } from "./cloth";
 import { physicsOf, type Garment } from "./data";
-import { CUTS, MASK_SIZE, garmentTextures, pinFor, type Cut } from "./textures";
+import { HANG, PHOTOS, hangLine, topAt, type Hang, type Photo } from "./photos";
 
 const NX = 20;
 const NY = 28;
 const SLOT = 1.55; // spacing between hangers on the rail
-const ROW_GAP = 0.75; // vertical space between rails (labels live here)
+const PAD = 0.3; // margin around the rails when framing the camera
 const HOOK = 0.16; // drop from rail to the hanger bar
 const WALL_Z = -0.55;
 const BRASS = "#a8844f";
 
+type Mask = { data: Uint8ClampedArray; w: number; h: number };
+
 type Item = {
   g: Garment;
-  cut: Cut;
+  photo: Photo;
+  hang: Hang;
+  lift: number; // from the hanger bar up to the top of the sheet
+  below: number; // how far the garment hangs below the bar
   cloth: Cloth;
   mesh: THREE.Mesh;
   mat: THREE.MeshPhysicalMaterial;
   hanger: THREE.Group;
-  alphaData: Uint8ClampedArray;
+  hangerZ: number;
+  mask: Mask | null; // alpha of the photo, for picking; null until it loads
   x: number;
   y: number;
   vx: number;
@@ -40,57 +46,46 @@ export type StageOpts = {
   onHover?: (id: string | null) => void;
 };
 
-function materialFor(g: Garment, tex: ReturnType<typeof garmentTextures>) {
+function materialFor(g: Garment, map: THREE.Texture) {
   const f = g.fabric;
-  const color = new THREE.CanvasTexture(tex.color);
-  color.colorSpace = THREE.SRGBColorSpace;
-  color.anisotropy = 4;
-  const bump = new THREE.CanvasTexture(tex.bump);
-  const alpha = new THREE.CanvasTexture(tex.alpha);
-  const base = new THREE.Color(g.color);
-  const sheenColor = base.clone().lerp(new THREE.Color("#ffffff"), 0.45);
-
+  const sheenColor = new THREE.Color(g.color).lerp(new THREE.Color("#ffffff"), 0.45);
   const m = new THREE.MeshPhysicalMaterial({
-    color: base,
-    map: color,
-    bumpMap: bump,
-    alphaMap: alpha,
+    map,
     alphaTest: 0.5,
     side: THREE.DoubleSide,
     roughness: 0.9,
-    sheen: 0.4,
+    sheen: 0.35,
     sheenColor,
     sheenRoughness: 0.6,
   });
   switch (f.weave) {
     case "crepe":
-      Object.assign(m, { roughness: 0.48, sheen: 1, sheenRoughness: 0.3, bumpScale: 0.6, anisotropy: 0.4 });
+      Object.assign(m, { roughness: 0.5, sheen: 0.7, sheenRoughness: 0.35, anisotropy: 0.4 });
       break;
     case "satin":
-      Object.assign(m, { roughness: 0.26, sheen: 0.7, sheenRoughness: 0.25, bumpScale: 0.3, anisotropy: 0.75 });
+      Object.assign(m, { roughness: 0.3, sheen: 0.5, sheenRoughness: 0.3, anisotropy: 0.75 });
       break;
     case "plain":
-      Object.assign(m, { roughness: 0.92, sheen: 0.25, bumpScale: 2.2 });
+      Object.assign(m, { roughness: 0.92, sheen: 0.2 });
       break;
     case "doubleface":
-      Object.assign(m, { roughness: 1, sheen: 0.9, sheenRoughness: 0.9, bumpScale: 1.2 });
+      Object.assign(m, { roughness: 1, sheen: 0.6, sheenRoughness: 0.9 });
       break;
     case "knit":
-      Object.assign(m, { roughness: 0.95, sheen: 0.6, sheenRoughness: 0.8, bumpScale: 3 });
+      Object.assign(m, { roughness: 0.95, sheen: 0.45, sheenRoughness: 0.8 });
       break;
     case "organza":
-      Object.assign(m, {
-        roughness: 0.4,
-        sheen: 0.8,
-        sheenRoughness: 0.3,
-        bumpScale: 0.6,
-        transparent: true,
-        opacity: 0.58,
-        depthWrite: false,
-        alphaTest: 0.3,
-      });
+      // the photo's own alpha is the see-through; blend it and keep depth for the solid garments
+      Object.assign(m, { roughness: 0.42, sheen: 0.6, sheenRoughness: 0.3, transparent: true, depthWrite: false, alphaTest: 0.03 });
       break;
   }
+  // when the cloth turns over you see the inside of the garment: a little darker
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <map_fragment>",
+      "#include <map_fragment>\n\tdiffuseColor.rgb *= gl_FrontFacing ? 1.0 : 0.76;",
+    );
+  };
   return m;
 }
 
@@ -118,39 +113,40 @@ function clothGeometry(cloth: Cloth) {
   return geo;
 }
 
-function hangerMesh(cut: Cut) {
+/**
+ * A brass hanger. On shoulders it sits inside the garment, behind the cloth,
+ * so only the hook shows above the collar (and through organza). A clip
+ * hanger holds a skirt from the front.
+ */
+function hangerMesh(photo: Photo, hang: Hang, w: number, lift: number) {
   const g = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ color: BRASS, metalness: 0.9, roughness: 0.35 });
-  // hook over the rail
   const hook = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.008, 8, 24, Math.PI * 1.3), mat);
   hook.rotation.z = -Math.PI * 0.15;
-  hook.position.set(0, 0.0, 0);
   g.add(hook);
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, HOOK - 0.04, 8), mat);
   stem.position.y = -(HOOK - 0.04) / 2 - 0.04;
   g.add(stem);
-  // shoulder bar, following the pinned line
-  const half = ((cut.pinTo - cut.pinFrom) / 2) * cut.w + 0.03;
-  const pts =
-    cut.hanger === "clip"
-      ? [new THREE.Vector3(-half, -HOOK, 0.01), new THREE.Vector3(half, -HOOK, 0.01)]
-      : [
-          new THREE.Vector3(-half, -HOOK - cut.slope - 0.01, 0.01),
-          new THREE.Vector3(0, -HOOK + 0.005, 0.01),
-          new THREE.Vector3(half, -HOOK - cut.slope - 0.01, 0.01),
-        ];
-  const bar = new THREE.Mesh(
-    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "catmullrom", 0.1), 24, 0.012, 8),
-    mat,
-  );
-  g.add(bar);
-  if (cut.hanger === "clip") {
+  const half = ((photo.to - photo.from) / 2) * w;
+  let pts: THREE.Vector3[];
+  if (hang.hanger === "clip") {
+    pts = [new THREE.Vector3(-half - 0.02, -HOOK, 0), new THREE.Vector3(half + 0.02, -HOOK, 0)];
     for (const s of [-1, 1]) {
       const clip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.07, 0.03), mat);
-      clip.position.set(s * (half - 0.04), -HOOK - 0.02, 0.02);
+      clip.position.set(s * (half - 0.03), -HOOK - 0.02, 0.01);
       g.add(clip);
     }
+  } else {
+    // arms follow the shoulder seams, a little below them
+    const end = (u: number) => -HOOK + lift - topAt(photo, u) * (w / photo.aspect) - 0.035;
+    pts = [
+      new THREE.Vector3(-half + 0.02, end(photo.from), 0),
+      new THREE.Vector3(0, -HOOK + 0.005, 0),
+      new THREE.Vector3(half - 0.02, end(photo.to), 0),
+    ];
   }
+  const bar = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, "catmullrom", 0.1), 24, 0.012, 8), mat);
+  g.add(bar);
   g.traverse((o) => (o.castShadow = true));
   return g;
 }
@@ -160,6 +156,7 @@ export class ClothStage {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(26, 1, 0.1, 100);
   private items: Item[] = [];
+  private loader = new THREE.TextureLoader();
   private rails: THREE.Mesh[] = [];
   private key: THREE.DirectionalLight;
   private wall: THREE.Mesh;
@@ -229,25 +226,52 @@ export class ClothStage {
   }
 
   private addItem(g: Garment, i: number) {
-    const cut = CUTS[g.silhouette];
-    const tex = garmentTextures(g.silhouette, g.fabric.weave);
+    const photo = PHOTOS[g.id];
+    const hang = HANG[g.silhouette];
+    const h = hang.h;
+    const w = h * photo.aspect;
+    const neck = topAt(photo, 0.5) * h; // top of the sheet down to the collar or waistband
+    const lift = hang.hanger === "clip" ? neck - 0.015 : neck + 0.05;
     const z = (i % 2 ? 1 : -1) * 0.03;
-    const cloth = new Cloth(cut.w, cut.h, NX, NY, physicsOf(g.fabric), pinFor(cut), [0, -HOOK, z]);
-    const mat = materialFor(g, tex);
+    const line = hangLine(photo, hang);
+    const cloth = new Cloth(w, h, NX, NY, physicsOf(g.fabric), (u, v) => v <= line(u) + 0.002, [0, -HOOK + lift, z]);
+
+    const map = this.loader.load(import.meta.env.BASE_URL + photo.src, (tex) => {
+      const img = tex.image as HTMLImageElement;
+      const mw = 160;
+      const mh = Math.round(mw / photo.aspect);
+      const c = document.createElement("canvas");
+      c.width = mw;
+      c.height = mh;
+      const ctx = c.getContext("2d", { willReadFrequently: true })!;
+      ctx.drawImage(img, 0, 0, mw, mh);
+      item.mask = { data: ctx.getImageData(0, 0, mw, mh).data, w: mw, h: mh };
+      item.fade = 0;
+      mesh.visible = true;
+    });
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 8;
+    const mat = materialFor(g, map);
     const mesh = new THREE.Mesh(clothGeometry(cloth), mat);
+    mesh.visible = false; // until its photo arrives
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     mesh.customDepthMaterial = new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
-      alphaMap: mat.alphaMap,
-      alphaTest: 0.5,
+      map,
+      alphaTest: g.fabric.sheer ? 0.6 : 0.5,
       side: THREE.DoubleSide,
     });
     mesh.userData.id = g.id;
-    const hanger = hangerMesh(cut);
+    const hanger = hangerMesh(photo, hang, w, lift);
+    const hangerZ = hang.hanger === "clip" ? 0.025 : -0.035;
     this.scene.add(mesh, hanger);
-    this.items.push({ g, cut, cloth, mesh, mat, hanger, alphaData: tex.alphaData, x: 0, y: 0, vx: 0, tx: 0, ty: 0, dim: false, fade: 1, z, labelY: 0 });
+    const item: Item = {
+      g, photo, hang, lift, below: h - lift, cloth, mesh, mat, hanger, hangerZ, mask: null,
+      x: 0, y: 0, vx: 0, tx: 0, ty: 0, dim: false, fade: 0, z, labelY: 0,
+    };
+    this.items.push(item);
   }
 
   /** Re-hang garments in a new order. Moving hangers make the cloth swing. */
@@ -256,20 +280,27 @@ export class ClothStage {
     const n = order.length;
     const cols = this.opts.large ? n : n <= 3 ? n : aspect >= 1.3 ? n : aspect >= 0.8 ? 3 : 2;
     const rows = Math.ceil(n / cols);
-    const rowH = (r: number) => {
-      const ids = order.slice(r * cols, r * cols + cols);
-      return Math.max(...ids.map((id) => CUTS[this.items.find((it) => it.g.id === id)!.g.silhouette].h)) + HOOK + ROW_GAP;
-    };
+    const byId = (id: string) => this.items.find((it) => it.g.id === id)!;
+    // each row is as tall as its longest garment, plus room for the labels under it
+    const content = Array.from(
+      { length: rows },
+      (_, r) => Math.max(...order.slice(r * cols, r * cols + cols).map((id) => byId(id).below)) + HOOK,
+    );
+    const totalW = cols * SLOT;
+    // labels are a fixed size on screen, so their room depends on the scale the camera ends up at
+    const labelPx = this.opts.label ? Math.max(0, ...order.map((id) => this.opts.label!(id)?.offsetHeight ?? 0)) + 30 : 0;
+    const sum = content.reduce((a, b) => a + b, 0);
+    const pxPerM = Math.max(1, Math.min((this.height - rows * labelPx) / (sum + PAD), this.width / (totalW + PAD)));
+    const gap = Math.max(0.25, labelPx / pxPerM);
     let y = 0;
     const rowY: number[] = [];
     const rowLabel: number[] = [];
     for (let r = 0; r < rows; r++) {
       rowY.push(y);
-      rowLabel.push(y - (rowH(r) - ROW_GAP) * 1.1 - 0.04);
-      y -= rowH(r);
+      rowLabel.push(y - content[r] - 0.06);
+      y -= content[r] + gap;
     }
     const totalH = -y;
-    const totalW = cols * SLOT;
 
     order.forEach((id, k) => {
       const it = this.items.find((i) => i.g.id === id)!;
@@ -304,8 +335,8 @@ export class ClothStage {
     // frame the camera on the whole rail (garments + labels)
     const cy = -totalH / 2 + 0.12;
     const fov = THREE.MathUtils.degToRad(this.camera.fov);
-    const fitH = (totalH + 0.3) / (2 * Math.tan(fov / 2));
-    const fitW = (totalW + 0.3) / (2 * Math.tan(fov / 2) * aspect);
+    const fitH = (totalH + PAD) / (2 * Math.tan(fov / 2));
+    const fitW = (totalW + PAD) / (2 * Math.tan(fov / 2) * aspect);
     const dist = Math.max(fitH, fitW);
     this.camera.position.set(0, cy, dist);
     this.camera.lookAt(0, cy, 0);
@@ -335,9 +366,9 @@ export class ClothStage {
 
   private moveCloth(it: Item, snap = false) {
     const dx = it.x - it.cloth.ax;
-    const dy = it.y - HOOK - it.cloth.ay;
+    const dy = it.y - HOOK + it.lift - it.cloth.ay;
     it.cloth.ax = it.x;
-    it.cloth.ay = it.y - HOOK;
+    it.cloth.ay = it.y - HOOK + it.lift;
     it.cloth.az = it.z;
     if (snap) it.cloth.shift(dx, dy);
   }
@@ -373,9 +404,11 @@ export class ClothStage {
     for (const h of hits) {
       if (!h.uv) continue;
       const it = this.items.find((i) => i.mesh === h.object)!;
-      const px = Math.floor(h.uv.x * (MASK_SIZE - 1));
-      const py = Math.floor((1 - h.uv.y) * (MASK_SIZE - 1));
-      if (it.alphaData[(py * MASK_SIZE + px) * 4] > 128) return { item: it, point: h.point };
+      const m = it.mask;
+      if (!m) continue;
+      const px = Math.floor(h.uv.x * (m.w - 1));
+      const py = Math.floor((1 - h.uv.y) * (m.h - 1));
+      if (m.data[(py * m.w + px) * 4 + 3] > 40) return { item: it, point: h.point };
     }
     return null;
   }
@@ -489,21 +522,22 @@ export class ClothStage {
       it.x += it.vx * dt;
       it.y += (it.ty - it.y) * Math.min(1, dt * 8);
       this.moveCloth(it);
-      it.hanger.position.set(it.x, it.y, it.z);
+      it.hanger.position.set(it.x, it.y, it.z + it.hangerZ);
+      if (!it.mask) continue;
       const target = it.dim ? 0.2 : 1;
-      it.fade += (target - it.fade) * Math.min(1, dt * 6);
-      const sheer = it.g.fabric.sheer ? 0.58 : 1;
-      const op = it.fade * sheer;
+      it.fade += (target - it.fade) * Math.min(1, dt * (it.fade < 0.5 && !it.dim ? 3 : 6));
+      const sheer = it.g.fabric.sheer;
+      const op = it.fade;
       // alphaTest compares against alpha × opacity, so scale it or dimmed cloth vanishes
-      it.mat.alphaTest = (it.g.fabric.sheer ? 0.3 : 0.5) * Math.min(1, op);
+      it.mat.alphaTest = (sheer ? 0.03 : 0.5) * Math.min(1, op);
       it.mesh.castShadow = it.fade > 0.6;
-      const transparent = op < 0.999;
+      const transparent = sheer || op < 0.999;
       if (it.mat.transparent !== transparent) {
         it.mat.transparent = transparent;
         it.mat.needsUpdate = true;
       }
       it.mat.opacity = op;
-      it.mat.depthWrite = op > 0.95;
+      it.mat.depthWrite = !sheer && op > 0.95;
     }
 
     const step = 1 / 60;
@@ -542,6 +576,7 @@ export class ClothStage {
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.geometry) m.geometry.dispose();
+      m.customDepthMaterial?.dispose();
       const mat = m.material as THREE.Material | undefined;
       if (mat) {
         Object.values(mat).forEach((val) => val instanceof THREE.Texture && val.dispose());

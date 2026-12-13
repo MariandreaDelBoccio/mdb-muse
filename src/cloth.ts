@@ -1,6 +1,7 @@
 /**
- * Verlet cloth. One sheet per garment, pinned to its hanger.
+ * Verlet cloth. One sheet per garment, held by its hanger.
  * Units are roughly metres; the sheet hangs in world space.
+ * At rest the sheet is flat, so the photo printed on it looks exactly like the photo.
  */
 
 export type Phys = {
@@ -51,8 +52,8 @@ export class Cloth {
     nx: number,
     ny: number,
     readonly phys: Phys,
-    /** For a top-row u in [0,1], the pinned y offset (or null if free). */
-    pin: (u: number) => number | null,
+    /** Whether the particle at (u, v) of the flat sheet is held in place. */
+    held: (u: number, v: number) => boolean,
     anchor: [number, number, number],
   ) {
     this.nx = nx;
@@ -70,14 +71,13 @@ export class Cloth {
         const k = j * cols + i;
         const u = i / nx;
         const v = j / ny;
-        const p = j === 0 ? pin(u) : null;
         const x = (u - 0.5) * w;
-        const y = (p ?? 0) - v * h;
+        const y = -v * h;
         this.pos[k * 3] = this.prev[k * 3] = this.ax + x;
         this.pos[k * 3 + 1] = this.prev[k * 3 + 1] = this.ay + y;
         this.pos[k * 3 + 2] = this.prev[k * 3 + 2] = this.az + (Math.random() - 0.5) * 0.002;
-        if (p !== null) {
-          this.pins.push({ i: k, x, y: p });
+        if (held(u, v)) {
+          this.pins.push({ i: k, x, y });
           this.inv[k] = 0;
         }
       }

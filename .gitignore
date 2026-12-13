@@ -2,3 +2,7 @@ node_modules
 dist
 .DS_Store
 *.local
+
+# source photos for scripts/cutout.py (large originals; the site uses public/garments/*.webp)
+art/
+.impeccable/
